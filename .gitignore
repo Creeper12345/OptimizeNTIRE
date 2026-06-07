@@ -1,0 +1,23 @@
+# 数据集（体积大，不入库）
+data/
+
+# 实验结果（可由代码重新生成）
+results/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 本地备忘
+memo/
