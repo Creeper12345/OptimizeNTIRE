@@ -1,54 +1,54 @@
 """
-dataset.py — 读取 DIV2K LR mild 图像，裁 256×256 patch
-图像归一化到 [0, 1]，RGB 转灰度处理。
+dataset.py — 读取 DIV2K LR mild 图像，裁 patch
+图像归一化到 [0, 1]，默认保留 RGB 彩色。
 """
 
 import os
 import numpy as np
 from PIL import Image
 
-# 数据目录（相对项目根目录）
-_DEFAULT_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'DIV2K_valid_LR_mild')
+_DEFAULT_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'DIV2K_valid_HR')
 
 
 def load_patches(
     data_dir: str = _DEFAULT_DIR,
-    n_images: int = 10,
+    n_images: int = 100,
     patch_size: int = 256,
     seed: int = 42,
-    grayscale: bool = True,
+    grayscale: bool = False,
 ) -> tuple[list[np.ndarray], list[str]]:
     """
-    从 DIV2K LR mild 中随机选 n_images 张图，每张裁 1 个 patch_size×patch_size patch。
+    从 DIV2K LR mild 中选 n_images 张图，每张随机裁 1 个 patch_size×patch_size patch。
+    n_images >= 总图数时使用全部图像（按文件名排序后随机打乱）。
 
     Returns
     -------
-    patches : list of ndarray, shape (H, W) float64 in [0, 1]
-    names   : list of str, 对应图像文件名（无扩展名）
+    patches : list of ndarray
+        grayscale=False → shape (H, W, 3), float64 in [0, 1]
+        grayscale=True  → shape (H, W),    float64 in [0, 1]
+    names   : list of str, 文件名（无扩展名）
     """
     rng = np.random.default_rng(seed)
 
-    png_files = sorted(
-        f for f in os.listdir(data_dir) if f.lower().endswith('.png')
-    )
-    if len(png_files) == 0:
+    png_files = sorted(f for f in os.listdir(data_dir) if f.lower().endswith('.png'))
+    if not png_files:
         raise FileNotFoundError(f"在 {data_dir} 中找不到 PNG 文件")
 
-    selected = rng.choice(png_files, size=min(n_images, len(png_files)), replace=False)
+    n = min(n_images, len(png_files))
+    selected = rng.choice(png_files, size=n, replace=False)
 
     patches, names = [], []
     for fname in selected:
-        img = Image.open(os.path.join(data_dir, fname))
+        img = Image.open(os.path.join(data_dir, fname)).convert('RGB')
         if grayscale:
             img = img.convert('L')
-        arr = np.array(img, dtype=np.float64) / 255.0  # [0, 1]
 
-        # 随机裁 patch
+        arr = np.array(img, dtype=np.float64) / 255.0
+
         h, w = arr.shape[:2]
         if h < patch_size or w < patch_size:
-            # 图太小则直接 resize 到 patch_size
-            img_resized = img.resize((patch_size, patch_size), Image.BICUBIC)
-            arr = np.array(img_resized, dtype=np.float64) / 255.0
+            img = img.resize((patch_size, patch_size), Image.BICUBIC)
+            arr = np.array(img, dtype=np.float64) / 255.0
         else:
             top  = rng.integers(0, h - patch_size + 1)
             left = rng.integers(0, w - patch_size + 1)
