@@ -71,7 +71,7 @@ def denoise(
 
     Returns
     -------
-    dict with keys: denoised, obj_curve, runtime
+    dict: denoised, obj_curve, time_curve（每步累计耗时）, runtime
     """
     t0 = time.time()
 
@@ -81,12 +81,12 @@ def denoise(
     p = np.zeros_like(u)
     q = np.zeros_like(u)
 
-    # 步长：tau * sigma * ||D||^2 = 1（||D||^2 = 8 for 2D isotropic gradient）
     tau = sigma = 1.0 / np.sqrt(8.0)
 
-    obj_curve = []
+    obj_curve  = []
+    time_curve = []
+
     for _ in range(max_iter):
-        # [对偶] 用外推后的 u_bar 更新对偶变量，并投影到半径 lam 的球
         dp, dq = _grad(u_bar)
         p_new = p + sigma * dp
         q_new = q + sigma * dq
@@ -95,15 +95,13 @@ def denoise(
         p = p_new * scale
         q = q_new * scale
 
-        # [原始] prox_{tau*f}(u - tau*D^T p) = (u + tau*div(p) + tau*y) / (1+tau)
         u_prev = u
         u = (u + tau * _div(p, q) + tau * y) / (1.0 + tau)
-
-        # [外推] u_bar = 2*u - u_prev  (theta=1)
         u_bar = 2.0 * u - u_prev
 
         obj_curve.append(_obj(u, y, lam))
+        time_curve.append(time.time() - t0)
 
     result = np.clip(u, 0.0, 1.0)
-    runtime = time.time() - t0
-    return dict(denoised=result, obj_curve=obj_curve, runtime=runtime)
+    return dict(denoised=result, obj_curve=obj_curve,
+                time_curve=time_curve, runtime=time_curve[-1])

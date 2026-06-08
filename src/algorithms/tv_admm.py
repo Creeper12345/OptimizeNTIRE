@@ -102,22 +102,22 @@ def denoise(
     dtd_eig = _build_dtd_eigvals(h, w)
     denom = 1.0 + rho * dtd_eig      # (I + rho D^T D) 的 FFT 域特征值
 
-    obj_curve = []
+    obj_curve  = []
+    time_curve = []
+
     for _ in range(max_iter):
-        # u 更新：(I + rho D^T D) u = y + rho D^T(z - mu/rho)
         rhs = y + rho * _div(z_p - mu_p / rho, z_q - mu_q / rho)
         u = np.real(np.fft.ifft2(np.fft.fft2(rhs) / denom))
 
-        # z 更新：各向同性软阈值
         Du_p, Du_q = _grad(u)
         z_p, z_q = _prox_iso(Du_p + mu_p / rho, Du_q + mu_q / rho, lam / rho)
 
-        # 对偶变量更新（scaled form）
         mu_p += rho * (Du_p - z_p)
         mu_q += rho * (Du_q - z_q)
 
         obj_curve.append(_obj(u, y, lam))
+        time_curve.append(time.time() - t0)
 
     result = np.clip(u, 0.0, 1.0)
-    runtime = time.time() - t0
-    return dict(denoised=result, obj_curve=obj_curve, runtime=runtime)
+    return dict(denoised=result, obj_curve=obj_curve,
+                time_curve=time_curve, runtime=time_curve[-1])

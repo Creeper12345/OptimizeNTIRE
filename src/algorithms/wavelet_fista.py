@@ -1,12 +1,15 @@
 """
 wavelet_fista.py — Wavelet-L1 去噪：FISTA（Nesterov 加速近似点梯度法）
-对应教材 §8.2 Nesterov 加速算法（p.375），书中 p.382-385 推导了 Wavelet-FISTA。
+对应教材 §8.2 Nesterov 加速算法，正文 p.359，全书 p.375。
+书中 p.382-385 推导了 Wavelet-FISTA 应用。
 
-FISTA 迭代（书中 p.384，式 8.2.6）：
-  y^k = u^{k-1} + (k-2)/(k+1) * (u^{k-1} - u^{k-2})   ← Nesterov 动量
-  u^k = prox_{t*lam||W.||_1}( y^k - t * (y^k - noisy) )
-
+FISTA 迭代（书中式 8.2.6）：
+  v^k = u^{k-1} + (k-2)/(k+1) * (u^{k-1} - u^{k-2})   ← Nesterov 动量
+  u^k = prox_{t*lam}( v^k - t*(v^k - y) )
 收敛率（Theorem 8.5）：O(1/k^2)，优于 ISTA 的 O(1/k)。
+
+注意：FISTA 每步额外计算一次动量外推（O(N) 加法），per-step 开销略高于 ISTA。
+正确比较应使用 "目标值 vs 实际耗时" 而非 "目标值 vs 迭代次数"。
 """
 
 import numpy as np
@@ -21,7 +24,6 @@ def _obj(u, y, lam):
 
 
 def _prox_wavelet(v, y, step, lam):
-    """proximal step：梯度步 + 小波软阈值"""
     v_grad = v - step * (v - y)
     coeffs, pad, orig_shape = wavedec2(v_grad, level=3)
     coeffs = soft_threshold(coeffs, lam * step)
@@ -30,43 +32,35 @@ def _prox_wavelet(v, y, step, lam):
 
 def denoise(
     noisy: np.ndarray,
-    lam: float = 0.05,
-    step: float = 0.5,
-    max_iter: int = 100,
+    lam: float = 0.3,
+    step: float = 0.6,
+    max_iter: int = 30,
     **kwargs,
 ) -> dict:
     """
     Wavelet-L1 去噪，FISTA。
 
-    Parameters
-    ----------
-    noisy    : ndarray (H, W), float64 in [0, 1]
-    lam      : 软阈值参数
-    step     : 梯度步长（与 ISTA 保持一致以便对比）
-    max_iter : 迭代次数
-
     Returns
     -------
-    dict with keys: denoised, obj_curve, runtime
+    dict: denoised, obj_curve, time_curve（每步累计耗时）, runtime
     """
     t0 = time.time()
-
     y = noisy.copy()
     u_prev = y.copy()
     u      = y.copy()
 
-    obj_curve = []
-    for k in range(1, max_iter + 1):
-        # Nesterov 动量（书中式 8.2.5）
-        momentum = (k - 2) / (k + 1)
-        v = u + momentum * (u - u_prev)
+    obj_curve  = []
+    time_curve = []
 
-        # 近端步
+    for k in range(1, max_iter + 1):
+        momentum = (k - 2) / (k + 1)
+        v = u + momentum * (u - u_prev)   # 动量外推（额外 O(N) 开销）
         u_prev = u
         u = _prox_wavelet(v, y, step, lam)
 
         obj_curve.append(_obj(u, y, lam))
+        time_curve.append(time.time() - t0)
 
     result = np.clip(u, 0.0, 1.0)
-    runtime = time.time() - t0
-    return dict(denoised=result, obj_curve=obj_curve, runtime=runtime)
+    return dict(denoised=result, obj_curve=obj_curve,
+                time_curve=time_curve, runtime=time_curve[-1])

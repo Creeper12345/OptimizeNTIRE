@@ -21,3 +21,9 @@ Thumbs.db
 
 # 本地备忘
 memo/
+
+# 旧版报告（保留 report_v2.html 入库，旧版不入）
+report.html
+
+# 临时脚本
+outputs/

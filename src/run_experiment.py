@@ -21,7 +21,7 @@ from noise   import add_gaussian_noise, SIGMA_DEFAULT
 from metrics import psnr, ssim
 
 from algorithms import gaussian, tikhonov, tv_chambolle, tv_admm
-from algorithms import wavelet_ista, wavelet_fista
+from algorithms import wavelet_ista, wavelet_fista, wavelet_admm
 
 # ── 方法注册表 ─────────────────────────────────────────────
 METHODS = {
@@ -32,8 +32,9 @@ METHODS = {
     'TV-ADMM':         (tv_admm.denoise,       {'lam': 0.12, 'max_iter': 25}),
     'Wavelet-ISTA':    (wavelet_ista.denoise,  {'lam': 0.3,  'step': 0.6, 'max_iter': 30}),
     'Wavelet-FISTA':   (wavelet_fista.denoise, {'lam': 0.3,  'step': 0.6, 'max_iter': 30}),
+    'Wavelet-ADMM':    (wavelet_admm.denoise,  {'lam': 0.3,  'rho': 1.0,  'max_iter': 30}),
 }
-ITERATIVE = {'TV-PDHG', 'TV-ADMM', 'Wavelet-ISTA', 'Wavelet-FISTA'}
+ITERATIVE = {'TV-PDHG', 'TV-ADMM', 'Wavelet-ISTA', 'Wavelet-FISTA', 'Wavelet-ADMM'}
 
 RESULTS_DIR = os.path.join(os.path.dirname(__file__), '..', 'results')
 os.makedirs(RESULTS_DIR, exist_ok=True)
@@ -73,7 +74,8 @@ def run(n_images: int = 100, patch_size: int = 256, seed: int = 42):
     print(f"已加载 {len(patches)} 张 patch，shape={patches[0].shape}  ({ch})\n")
 
     records = []
-    all_convergence = {m: [] for m in ITERATIVE}
+    all_convergence  = {m: [] for m in ITERATIVE}   # obj vs iteration
+    all_time_curves  = {m: [] for m in ITERATIVE}   # time_curve per image
     visual_store = [{} for _ in range(min(N_VISUAL, len(patches)))]
 
     for idx, (clean, name) in enumerate(zip(patches, names)):
@@ -96,6 +98,9 @@ def run(n_images: int = 100, patch_size: int = 256, seed: int = 42):
 
             if method_name in ITERATIVE and obj_curve:
                 all_convergence[method_name].append(obj_curve)
+                tc = out.get('time_curve', []) if spec is not None else []
+                if tc:
+                    all_time_curves[method_name].append(tc)
 
             if idx < N_VISUAL:
                 visual_store[idx][method_name] = denoised
@@ -120,7 +125,7 @@ def run(n_images: int = 100, patch_size: int = 256, seed: int = 42):
     for i, (vp, name) in enumerate(zip(visual_store, names[:N_VISUAL])):
         _plot_visual(vp, df, name, i, len(patches))
 
-    _plot_convergence(all_convergence)
+    _plot_convergence(all_convergence, all_time_curves)
     _plot_bars(df)
 
     print("\n完成。结果在 results/")
@@ -178,33 +183,61 @@ def _plot_visual(vp, df, name, idx, n_total):
     print(f"[✓] visual_case{idx+1}.png")
 
 
-def _plot_convergence(all_convergence):
-    colors = {'TV-PDHG':'#e63946','TV-ADMM':'#457b9d',
-              'Wavelet-ISTA':'#2a9d8f','Wavelet-FISTA':'#f4a261'}
+def _plot_convergence(all_convergence, all_time_curves=None):
+    colors  = {'TV-PDHG':'#e63946', 'TV-ADMM':'#457b9d',
+               'Wavelet-ISTA':'#2a9d8f', 'Wavelet-FISTA':'#f4a261',
+               'Wavelet-ADMM':'#9b59b6'}
+    styles  = {'TV-PDHG':'-', 'TV-ADMM':'--',
+               'Wavelet-ISTA':'-', 'Wavelet-FISTA':'--', 'Wavelet-ADMM':':'}
 
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    has_time = all_time_curves and any(v for v in all_time_curves.values())
+    n_rows = 2 if has_time else 1
+    fig, axes = plt.subplots(n_rows, 2, figsize=(13, 5 * n_rows))
+    if n_rows == 1:
+        axes = axes.reshape(1, 2)
 
-    ax = axes[0]
-    for method, curves in all_convergence.items():
-        if not curves:
-            continue
-        avg = np.mean([np.array(c) for c in curves], axis=0)
-        ax.semilogy(avg / avg[0], label=method, color=colors[method], linewidth=2)
-    ax.set_xlabel('Iteration'); ax.set_ylabel('Normalized objective (log)')
-    ax.set_title('Convergence — All Iterative Methods')
-    ax.legend(); ax.grid(True, alpha=0.3)
+    # ── 行 0：obj vs iteration ─────────────────────────────
+    for col, (group, title) in enumerate([
+        (('TV-PDHG', 'TV-ADMM'),                    'Q2a: TV — PDHG vs ADMM'),
+        (('Wavelet-ISTA','Wavelet-FISTA','Wavelet-ADMM'), 'Q2b: Wavelet-L1 — ISTA / FISTA / ADMM'),
+    ]):
+        ax = axes[0, col]
+        for method in group:
+            curves = all_convergence.get(method, [])
+            if not curves:
+                continue
+            avg = np.mean([np.array(c) for c in curves], axis=0)
+            ax.semilogy(avg / avg[0], label=method,
+                        color=colors[method], linestyle=styles[method], linewidth=2)
+        ax.set_xlabel('Iteration', fontsize=10)
+        ax.set_ylabel('Normalized objective (log)', fontsize=10)
+        ax.set_title(title + '\n[obj vs iteration]', fontsize=10)
+        ax.legend(fontsize=9); ax.grid(True, alpha=0.3)
 
-    ax = axes[1]
-    for method in ('Wavelet-ISTA', 'Wavelet-FISTA'):
-        curves = all_convergence.get(method, [])
-        if not curves:
-            continue
-        avg = np.mean([np.array(c) for c in curves], axis=0)
-        ax.plot(avg / avg[0], label=method, color=colors[method], linewidth=2)
-    ax.set_xlabel('Iteration'); ax.set_ylabel('Normalized objective')
-    ax.set_title('ISTA vs FISTA — Nesterov Acceleration')
-    ax.legend(); ax.grid(True, alpha=0.3)
+    # ── 行 1：obj vs wall-clock time（关键：体现每步真实成本）─
+    if has_time:
+        for col, (group, title) in enumerate([
+            (('TV-PDHG', 'TV-ADMM'),                    'Q2a: TV — PDHG vs ADMM'),
+            (('Wavelet-ISTA','Wavelet-FISTA','Wavelet-ADMM'), 'Q2b: Wavelet-L1 — ISTA / FISTA / ADMM'),
+        ]):
+            ax = axes[1, col]
+            for method in group:
+                tcs  = all_time_curves.get(method, [])
+                objs = all_convergence.get(method, [])
+                if not tcs or not objs:
+                    continue
+                # 对齐长度并取均值
+                min_len = min(len(t) for t in tcs)
+                avg_t   = np.mean([np.array(t[:min_len]) for t in tcs], axis=0) * 1000  # ms
+                avg_obj = np.mean([np.array(o[:min_len]) for o in objs], axis=0)
+                ax.semilogy(avg_t, avg_obj / avg_obj[0], label=method,
+                            color=colors[method], linestyle=styles[method], linewidth=2)
+            ax.set_xlabel('Wall-clock time (ms)', fontsize=10)
+            ax.set_ylabel('Normalized objective (log)', fontsize=10)
+            ax.set_title(title + '\n[obj vs time — 正确的速度对比]', fontsize=10)
+            ax.legend(fontsize=9); ax.grid(True, alpha=0.3)
 
+    plt.suptitle('Convergence: Same Model, Different Solvers', fontsize=12)
     plt.tight_layout()
     out = os.path.join(RESULTS_DIR, 'convergence_curves.png')
     plt.savefig(out, dpi=150, bbox_inches='tight')
